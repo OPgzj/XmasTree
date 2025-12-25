@@ -1,0 +1,62 @@
+body {
+    margin: 0;
+    overflow: hidden;
+    background-color: #050505;
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+#canvas-container { width: 100vw; height: 100vh; display: block; }
+
+#loading {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: #ffd700; pointer-events: none; z-index: 10; letter-spacing: 2px;
+}
+
+#instruction {
+    position: absolute; bottom: 30px; width: 100%; text-align: center;
+    color: rgba(255, 255, 255, 0.5); font-size: 12px; pointer-events: none; z-index: 10;
+}
+
+/* --- 祝福语样式修改 --- */
+#message-container {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity 1.5s ease-in-out;
+    /* 增加一点整体发光，避免背景太乱看不清 */
+    text-shadow: 0 0 20px rgba(0,0,0,0.8); 
+}
+
+#message-container.visible {
+    opacity: 1;
+}
+
+.message-text {
+    /* 👇 【修改点】应用新的艺术字体 */
+    font-family: 'Parisienne', cursive; 
+    font-size: 4.5rem; /* 稍微加大 */
+    color: #ff4d4d; /* 稍微亮一点的红 */
+    /* 优化文字光晕，让它在混乱背景中更突出 */
+    text-shadow: 0 0 10px rgba(255, 50, 50, 0.8), 0 0 30px rgba(255, 0, 0, 0.6);
+    margin-bottom: 0px;
+    line-height: 1.2;
+}
+
+.message-name {
+    /* 👇 【修改点】应用新的艺术字体 */
+    font-family: 'Parisienne', cursive;
+    font-size: 3.8rem; /* 稍微加大 */
+    color: #ffd700;
+    text-shadow: 0 0 10px rgba(255, 215, 0, 0.8), 0 0 30px rgba(255, 215, 0, 0.6);
+}
+
+/* 手机适配 */
+@media (max-width: 600px) {
+    .message-text { font-size: 3.5rem; }
+    .message-name { font-size: 3rem; }
+}
