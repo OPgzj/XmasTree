@@ -3,7 +3,7 @@ import * as THREE from 'https://esm.sh/three@0.160.0';
 import { EffectComposer } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { photoData } from './assets.js'; 
+import { photoData } from './Massets.js'; 
 
 // =========================================
 // 🛠️ 配置区域
@@ -11,7 +11,7 @@ import { photoData } from './assets.js';
 const CONFIG = {
     leafCount: 3500,        
     pinkHeartCount: 2000,
-    photoCountPerImg: 1,    
+    photoCountPerImg: 2,    
     heartSize: 0.18,        
     explosionRadius: 30,    
     restoreSpeed: 0.03,     
@@ -39,6 +39,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x000000); // 显式设置黑色背景
 renderer.toneMapping = THREE.ReinhardToneMapping;
+renderer.toneMappingExposure = 1.0;
 document.getElementById('canvas-container').appendChild(renderer.domElement);
 
 // =========================================
@@ -176,27 +177,58 @@ function createTreeSystem(count, texture = null) {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     if (!texture) geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 
-    const material = new THREE.PointsMaterial({
-            // 大小设置保持不变
-            size: texture ? 0.5 : 0.07, 
-            map: texture,
-            vertexColors: !texture,
+    // const material = new THREE.PointsMaterial({
+    //         // 大小设置保持不变
+    //         size: texture ? 0.5 : 0.07, 
+    //         map: texture,
+    //         vertexColors: !texture,
+    //         // color: texture ? 0x999999 : 0xffffff,
+    //         // 👇【修改点1】透明设置
+    //         // transparent 必须为 true，因为我们需要隐藏掉长方形照片周围多余的透明区域
+    //         transparent: true, 
             
-            // 👇【修改点1】透明设置
-            // transparent 必须为 true，因为我们需要隐藏掉长方形照片周围多余的透明区域
-            transparent: true, 
+    //         // opacity 设为 1.0，保证照片中间的内容是完全不透的
+    //         opacity: texture ? 1.0 : 0.9, 
             
-            // opacity 设为 1.0，保证照片中间的内容是完全不透的
-            opacity: texture ? 1.0 : 0.8, 
+    //         depthWrite: false,
             
-            depthWrite: false,
-            
-            // 👇【修改点2】核心修改！
-            // 如果是照片(texture)，使用 NormalBlending (正常混合) -> 看起来像实心纸片
-            // 如果是树叶，使用 AdditiveBlending (叠加混合) -> 看起来像发光的光点
-            blending: texture ? THREE.NormalBlending : THREE.AdditiveBlending,
-        });
+    //         // 👇【修改点2】核心修改！
+    //         // 如果是照片(texture)，使用 NormalBlending (正常混合) -> 看起来像实心纸片
+    //         // 如果是树叶，使用 AdditiveBlending (叠加混合) -> 看起来像发光的光点
+    //         blending: texture ? THREE.NormalBlending : THREE.AdditiveBlending,
+    //     });
 
+    const material = new THREE.PointsMaterial({
+        size: texture ? 0.5 : 0.07, 
+        map: texture,
+        vertexColors: !texture,
+        
+        // 1. 开启透明支持 (为了处理照片边缘的留白)
+        transparent: true, 
+        opacity: texture ? 1.0 : 0.9, 
+
+        // 👇【核心修改点 1】深度写入
+        // 如果是照片(texture)，必须设为 true！
+        // 这样照片就会像一面墙，挡住它背后的绿点。
+        // 如果是树叶，保持 false (为了光效叠加)。
+        depthWrite: texture ? true : false, 
+
+        // 👇【核心修改点 2】Alpha 测试 (剪裁)
+        // 这一步非常关键！
+        // 它告诉显卡：如果照片边缘是透明的，就丢弃；如果是图片内容，就把它当成固体渲染。
+        // 0.5 是阈值，不透的地方硬渲染，透的地方直接挖空。
+        alphaTest: texture ? 0.5 : 0, 
+
+        // 3. 混合模式
+        // 照片用 Normal (正常遮挡)，树叶用 Additive (发光叠加)
+        blending: texture ? THREE.NormalBlending : THREE.AdditiveBlending,
+        
+        // 4. 颜色修正 (之前的灰色滤镜，防止过曝)
+        // color: texture ? 0x999999 : 0xffffff,
+        color: 0xffffff,
+    });
+    
+    // // ...
     const points = new THREE.Points(geometry, material);
     scene.add(points);
     treeSystems.push({
@@ -273,18 +305,92 @@ let isExploded = false;
 let mouseX = 0;
 let windowHalfX = window.innerWidth / 2;
 
-document.addEventListener('pointerdown', () => {
-    isExploded = !isExploded;
-    const msg = document.getElementById('message-container');
-    const instr = document.getElementById('instruction');
-    if (isExploded) {
-        msg.classList.add('visible'); instr.style.opacity = 0;
-    } else {
-        msg.classList.remove('visible'); instr.style.opacity = 1;
+
+// =========================================
+// 👆 交互控制 (优化版：区分点击和拖拽)
+// =========================================
+
+// 状态变量
+let isDragging = false;      // 是否正在拖拽
+let previousMousePosition = { x: 0, y: 0 }; // 上一帧鼠标位置
+let startMousePosition = { x: 0, y: 0 };    // 按下时的初始位置
+
+// 1. 按下手指：记录初始位置，准备判断
+document.addEventListener('pointerdown', (e) => {
+    isDragging = false; // 重置拖拽状态
+    
+    // 记录按下时的坐标
+    startMousePosition = { x: e.clientX, y: e.clientY };
+    previousMousePosition = { x: e.clientX, y: e.clientY };
+});
+
+// 2. 移动手指：处理旋转
+document.addEventListener('pointermove', (e) => {
+    // 只有当鼠标/手指按下时才处理拖拽
+    if (e.buttons === 0 && e.type === 'pointermove') return; // 针对鼠标没按下时忽略
+
+    // 计算移动的增量 (Delta)
+    const deltaMove = {
+        x: e.clientX - previousMousePosition.x,
+        y: e.clientY - previousMousePosition.y
+    };
+
+    // 更新上一帧位置
+    previousMousePosition = { x: e.clientX, y: e.clientY };
+
+    // --- 核心逻辑：判断是否是拖拽 ---
+    // 计算从按下到现在总共移动了多远
+    const moveDistance = Math.sqrt(
+        Math.pow(e.clientX - startMousePosition.x, 2) + 
+        Math.pow(e.clientY - startMousePosition.y, 2)
+    );
+
+    // 如果移动距离超过 5 像素，就认为是“拖拽”，不是“点击”
+    if (moveDistance > 5) {
+        isDragging = true;
+    }
+
+    // --- 执行旋转 (仅在拖拽状态下) ---
+    // 如果正在拖拽，且没有处于爆炸状态(或者你想爆炸时也能转，去掉!isExploded即可)
+    if (isDragging && !isExploded) {
+        // 旋转灵敏度 (调整这个数字改变旋转速度)
+        const rotateSpeed = 0.005; 
+
+        // 旋转所有树木层
+        treeSystems.forEach(sys => {
+            sys.mesh.rotation.y += deltaMove.x * rotateSpeed;
+        });
+        
+        // 别忘了旋转顶部的星星
+        if(typeof topStar !== 'undefined') {
+             topStar.rotation.y += deltaMove.x * rotateSpeed;
+        }
+
+        // 如果爱心出来了，爱心也要跟着转吗？通常爱心正对屏幕比较好，这里暂不转爱心
     }
 });
-document.addEventListener('pointermove', (e) => {
-    if (e.isPrimary) mouseX = (e.clientX - windowHalfX) * 0.001;
+
+// 3. 抬起手指：判断是“点击爆炸”还是“结束拖拽”
+document.addEventListener('pointerup', (e) => {
+    // 只有当【没有】发生拖拽时，才算作一次点击
+    if (!isDragging) {
+        // --- 触发爆炸/复原逻辑 ---
+        isExploded = !isExploded;
+
+        const msgContainer = document.getElementById('message-container');
+        const instruction = document.getElementById('instruction');
+        
+        if (isExploded) {
+            msgContainer.classList.add('visible');
+            instruction.style.opacity = 0;
+        } else {
+            msgContainer.classList.remove('visible');
+            instruction.style.opacity = 1;
+        }
+    }
+    
+    // 重置状态
+    isDragging = false;
 });
 
 function animate() {
@@ -304,9 +410,14 @@ function animate() {
             sys.material.opacity = 0.8 + Math.sin(time * 0.5) * 0.05; // 提高最低透明度
         }
         if (!isExploded) {
-            sys.mesh.rotation.y += CONFIG.autoRotateSpeed; sys.mesh.rotation.y += mouseX;
+            // 只保留自动慢速自转
+            sys.mesh.rotation.y += CONFIG.autoRotateSpeed;
+            
+            // ❌ 删掉 sys.mesh.rotation.y += mouseX; 
+            // 因为我们在 pointermove 里已经手动处理了旋转
         } else {
-            sys.mesh.rotation.y *= 0.98;
+            // 爆炸时缓慢减速
+            sys.mesh.rotation.y *= 0.95;
         }
         for (let i = 0; i < positions.count; i++) {
             const cx = positions.getX(i); const cy = positions.getY(i); const cz = positions.getZ(i);
